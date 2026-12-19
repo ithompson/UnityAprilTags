@@ -1,0 +1,17 @@
+{
+  "name": "com.yann.unityapriltags",
+  "displayName": "Unity AprilTags",
+  "version": "0.1.0",
+  "unity": "6000.0",
+  "description": "AprilTag detection and pose estimation for Unity, wrapping AprilRobotics apriltag v3.4.2 as a native plugin.",
+  "dependencies": {
+    "com.unity.burst": "1.8.24"
+  },
+  "samples": [
+    {
+      "displayName": "Scene Camera Detector",
+      "description": "Renders a scene camera to a texture each frame, detects tags in it and places a marker on each one.",
+      "path": "Samples~/SceneCameraDetector"
+    }
+  ]
+}
