@@ -41,6 +41,9 @@ jobs:
       run: |
         cmake --preset ${{ matrix.target.cmake_preset }}
         cmake --build --preset ${{ matrix.target.cmake_preset }}
+    - name: Run smoke test
+      if: matrix.target.name != 'iOS'
+      run: ctest --test-dir out/build/${{ matrix.target.cmake_preset }} -C Release --output-on-failure
     - name: Upload artifacts
       uses: actions/upload-artifact@v4
       with:
