@@ -36,9 +36,11 @@ struct UnityAprilTags_Context {
   int32_t family_idx;
   apriltag_family_t* family;
 
-  // Scratch copy for flip_y images, reused across calls.
+  // Scratch copy for flip_y / linearize images, reused across calls.
   uint8_t* flip_buf;
   size_t flip_buf_size;
+
+  uint8_t linear_lut[256];
 };
 
 typedef struct {
@@ -77,6 +79,13 @@ UNITY_APRILTAGS_API UnityAprilTags_Context* UnityAprilTags_Create(int32_t family
   }
 
   apriltag_detector_add_family_bits(ctx->detector, ctx->family, UNITY_APRILTAGS_MAX_HAMMING);
+
+  // sRGB decode; Rec.709/ARKit luma uses a near-identical curve.
+  for (int i = 0; i < 256; i++) {
+    double v = i / 255.0;
+    double l = v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4);
+    ctx->linear_lut[i] = (uint8_t)(l * 255.0 + 0.5);
+  }
   return ctx;
 }
 
@@ -168,15 +177,16 @@ static int compare_by_id(const void* a, const void* b) {
   return da->decision_margin > db->decision_margin ? -1 : (da->decision_margin < db->decision_margin);
 }
 
-// Returns an image_u8_t over params' pixels, flipped into ctx's scratch buffer
-// when flip_y is set. Returns 0 if the image is unusable.
+// Returns an image_u8_t over params' pixels, copied into ctx's scratch buffer
+// (flipped and/or linearised) when flip_y or linearize is set. Returns 0 if the
+// image is unusable.
 static int prepare_image(UnityAprilTags_Context* ctx, const UnityAprilTags_DetectionParams* params,
                          image_u8_t* image) {
   const int32_t w = params->image_width, h = params->image_height, stride = params->image_stride;
   if (w < UNITY_APRILTAGS_MIN_IMAGE_SIZE || h < UNITY_APRILTAGS_MIN_IMAGE_SIZE || stride < w) {
     return 0;
   }
-  if (!params->flip_y) {
+  if (!params->flip_y && !params->linearize) {
     image_u8_t direct = {.width = w, .height = h, .stride = stride, .buf = params->image_data};
     memcpy(image, &direct, sizeof(direct));
     return 1;
@@ -192,7 +202,15 @@ static int prepare_image(UnityAprilTags_Context* ctx, const UnityAprilTags_Detec
     ctx->flip_buf_size = size;
   }
   for (int32_t y = 0; y < h; y++) {
-    memcpy(ctx->flip_buf + (size_t)y * w, params->image_data + (size_t)(h - 1 - y) * stride, w);
+    const uint8_t* src = params->image_data + (size_t)(params->flip_y ? h - 1 - y : y) * stride;
+    uint8_t* dst = ctx->flip_buf + (size_t)y * w;
+    if (params->linearize) {
+      for (int32_t x = 0; x < w; x++) {
+        dst[x] = ctx->linear_lut[src[x]];
+      }
+    } else {
+      memcpy(dst, src, w);
+    }
   }
   image_u8_t flipped = {.width = w, .height = h, .stride = w, .buf = ctx->flip_buf};
   memcpy(image, &flipped, sizeof(flipped));

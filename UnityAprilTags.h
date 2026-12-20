@@ -35,7 +35,7 @@ typedef enum UnityAprilTags_Family {
 } UnityAprilTags_Family;
 
 // Per-call detector settings, image, and pose parameters.
-// Matches Interop.DetectionParams (sequential layout, 0x60 bytes on 64-bit).
+// Matches Interop.DetectionParams (sequential layout, 0x68 bytes on 64-bit).
 //
 // Pixel coordinates (corners, center, camera_cx/cy) put (0,0) at the top-left
 // CORNER of the first pixel, so the centre of an image is (width/2, height/2).
@@ -63,6 +63,13 @@ typedef struct UnityAprilTags_DetectionParams {
   uint32_t flip_y;            // 0x5C  nonzero = image_data row 0 is the BOTTOM row (Unity
                               //       texture/readback order). The plugin flips into an
                               //       internal buffer so results are always top-left based.
+  uint32_t linearize;         // 0x60  nonzero = image_data is gamma (sRGB-like) encoded, as camera
+                              //       images and Unity renders are; convert it to linear light
+                              //       before detecting. Edges blurred in linear light (optics,
+                              //       anti-aliasing) and then gamma encoded look shifted toward
+                              //       the dark side, which makes tags look ~0.3-0.5 px small and
+                              //       biases distance by several % at range. Costs one LUT pass.
+  uint32_t reserved;          // 0x64
 } UnityAprilTags_DetectionParams;
 
 typedef struct UnityAprilTags_Vec2d {
@@ -119,7 +126,7 @@ UNITY_APRILTAGS_API void UnityAprilTags_Destroy(UnityAprilTags_Context* ctx);
 
 // Version of this API. Bumped whenever a struct layout or function changes, so
 // the C# side can refuse to run against a stale binary.
-#define UNITY_APRILTAGS_API_VERSION 2
+#define UNITY_APRILTAGS_API_VERSION 3
 UNITY_APRILTAGS_API int32_t UnityAprilTags_GetApiVersion(void);
 
 // Applies params to the detector, detects tags in the image, estimates each

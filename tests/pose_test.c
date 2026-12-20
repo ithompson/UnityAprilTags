@@ -6,7 +6,10 @@
 //     point of a centred camera is (width/2, height/2)
 //   - camera frame x right, y down, z forward; tag frame x right, y down as
 //     printed, z into the tag
-//   - flip_y = bottom-up input gives the same results as top-down input.
+//   - flip_y = bottom-up input gives the same results as top-down input
+//   - linearize removes the edge bias of gamma-encoded images: pixels are
+//     blended in linear light and then sRGB encoded, like a camera or a Unity
+//     render, which without linearize makes tags look ~0.3 px small.
 //
 // With --bench N it instead times N detections per configuration.
 
@@ -61,6 +64,15 @@ static void project(const double p[3], double uv[2]) {
   uv[1] = F * p[1] / p[2] + H / 2.0;
 }
 
+static double srgb_decode(double v) {
+  v /= 255;
+  return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4);
+}
+static double srgb_encode(double l) {
+  double v = l <= 0.0031308 ? 12.92 * l : 1.055 * pow(l, 1 / 2.4) - 0.055;
+  return v * 255;
+}
+
 static void tag_point(const tag_pose_t* tp, double x, double y, double out[3]) {
   for (int i = 0; i < 3; i++) out[i] = tp->R[i][0] * x + tp->R[i][1] * y + tp->t[i];
 }
@@ -92,7 +104,8 @@ static void render_tag(uint8_t* img, const tag_pose_t* tp, const image_u8_t* tag
   const double nt = n[0] * tp->t[0] + n[1] * tp->t[1] + n[2] * tp->t[2];
   for (int v = v0; v < v1; v++) {
     for (int u = u0; u < u1; u++) {
-      int sum = 0, hits = 0;
+      double sum = 0;  // linear light
+      int hits = 0;
       for (int sy = 0; sy < SS; sy++) {
         for (int sx = 0; sx < SS; sx++) {
           // Pixel (u, v) covers [u, u+1) x [v, v+1).
@@ -105,13 +118,13 @@ static void render_tag(uint8_t* img, const tag_pose_t* tp, const image_u8_t* tag
           int cy = (int)floor((y + half_total) / cell);
           if (cx < 0 || cy < 0 || cx >= tagimg->width || cy >= tagimg->height) continue;
           // Printed black/white are not 0/255 under real lighting.
-          sum += tagimg->buf[cy * tagimg->stride + cx] ? 220 : 25;
+          sum += srgb_decode(tagimg->buf[cy * tagimg->stride + cx] ? 220 : 25);
           hits++;
         }
       }
       if (hits) {
-        int bg = img[v * W + u];
-        img[v * W + u] = (uint8_t)((sum + bg * (SS * SS - hits)) / (SS * SS));
+        double bg = srgb_decode(img[v * W + u]);
+        img[v * W + u] = (uint8_t)lround(srgb_encode((sum + bg * (SS * SS - hits)) / (SS * SS)));
       }
     }
   }
@@ -184,6 +197,7 @@ static UnityAprilTags_DetectionParams make_params(uint8_t* img) {
       .camera_fy = F,
       .camera_cx = W / 2.0,
       .camera_cy = H / 2.0,
+      .linearize = 1,
   };
   return p;
 }
@@ -285,6 +299,23 @@ int main(int argc, char** argv) {
     EXPECT(terr < tp->max_t_err_frac * dist, "tag %d translation error %.1f mm", tp->id, terr * 1000);
     EXPECT(rerr < tp->max_r_err_deg, "tag %d rotation error %.2f deg", tp->id, rerr);
     EXPECT(d->error <= d->alt_error, "tag %d best pose has larger error than alt", tp->id);
+  }
+
+  // Without linearize the gamma-encoded edges bias every tag small (far).
+  {
+    UnityAprilTags_DetectionParams gp = make_params(img);
+    gp.linearize = 0;
+    UnityAprilTags_Detection gdets[16];
+    int gn = UnityAprilTags_DetectWithPose(ctx, &gp, gdets, 16);
+    double worst = 0;
+    for (int k = 0; k < gn; k++)
+      for (int i = 0; i < ntags; i++)
+        if (tags[i].id == gdets[k].id) {
+          double e = sqrt(pow(gdets[k].translation.x - tags[i].t[0], 2) + pow(gdets[k].translation.y - tags[i].t[1], 2) +
+                          pow(gdets[k].translation.z - tags[i].t[2], 2));
+          if (e > worst) worst = e;
+        }
+    printf("without linearize: worst t err %.1f mm (expected to be much larger)\n", worst * 1000);
   }
 
   // The same image stored bottom-up must give identical results with flip_y.

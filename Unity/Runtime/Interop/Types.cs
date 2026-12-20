@@ -7,7 +7,7 @@ namespace Yann.UnityApriltags.Interop
     // offsets. Bump ApiVersion together with UNITY_APRILTAGS_API_VERSION.
     internal static class Native
     {
-        public const int ApiVersion = 2;
+        public const int ApiVersion = 3;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -33,6 +33,8 @@ namespace Yann.UnityApriltags.Interop
 
         public uint debug;
         public uint flip_y;
+        public uint linearize;
+        public uint reserved;
     }
 
     [StructLayout(LayoutKind.Sequential)]

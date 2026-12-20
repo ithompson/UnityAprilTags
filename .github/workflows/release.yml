@@ -83,6 +83,8 @@ jobs:
           echo
           echo "Or download the .tgz and reference it from Packages/manifest.json with \`file:<path>.tgz\`."
         } > notes.md
-        gh release create "${GITHUB_REF_NAME}" dist/* --title "UnityAprilTags ${GITHUB_REF_NAME}" --notes-file notes.md
+        prerelease=""
+        case "${GITHUB_REF_NAME}" in *-*) prerelease="--prerelease" ;; esac
+        gh release create "${GITHUB_REF_NAME}" dist/* --title "UnityAprilTags ${GITHUB_REF_NAME}" --notes-file notes.md ${prerelease}
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

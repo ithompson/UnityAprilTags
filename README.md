@@ -65,7 +65,8 @@ git tag v0.2.0 && git push origin v0.2.0
 The Release workflow builds every platform, then publishes a GitHub Release
 with `com.yann.unityapriltags-<version>.tgz` (the whole package, binaries
 included) and a Plugins zip, and pushes a `upm/v0.2.0` tag whose tree is the
-ready-to-use package.
+ready-to-use package. Tags with a suffix (`v0.2.0-pre.1`) are published as
+pre-releases.
 
 ## Using it in Unity
 
@@ -128,6 +129,11 @@ Differences from the original (API v1):
 - Added null and range checks on all arguments.
 - The Linux shared library now links pthreads and libm, so it has no unresolved
   symbols.
+
+API v3 adds `linearize`: Unity renders and camera images are gamma encoded
+after blur, which shifts edges toward the dark side and made tags read ~0.45 px
+small in a rendered-field test (75-100 mm too far at 4.5-7 m). Converting to
+linear light first removes the bias; the pose test now renders that way.
 
 API v2 (December 2026): apriltag moved from v3.4.2 to a master commit with the
 v3.4.3 pixel-convention fix (corners were biased by up to half a pixel with

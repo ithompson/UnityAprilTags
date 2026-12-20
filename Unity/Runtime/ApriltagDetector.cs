@@ -159,6 +159,14 @@ namespace Yann.UnityApriltags
         public bool refineEdges = true;
         public double decodeSharpening = 0.25;
 
+        /// <summary>
+        /// Treat the image as gamma encoded (camera frames, Unity renders) and convert it to linear light before
+        /// detecting. Edges blurred in linear light and then gamma encoded look shifted toward the dark side,
+        /// which makes tags look ~0.3-0.5 px small: a distance bias of about 1% per metre. Leave on unless the
+        /// image is already linear.
+        /// </summary>
+        public bool linearizeInput = true;
+
         /// <summary>Black-square edge length in metres. 0 skips pose estimation.</summary>
         public double tagSize = 0.1651;
 
@@ -205,6 +213,7 @@ namespace Yann.UnityApriltags
                 camera_cy = intrinsics.cy,
                 debug = 0u,
                 flip_y = image.bottomUp ? 1u : 0u,
+                linearize = linearizeInput ? 1u : 0u,
             };
 
             lock (gate)
