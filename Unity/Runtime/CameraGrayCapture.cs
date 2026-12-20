@@ -65,23 +65,7 @@ namespace Yann.UnityApriltags
             if (pending || worker.isBusy)
                 return false;
 
-            var previousTarget = camera.targetTexture;
-            CameraIntrinsics intrinsics;
-            camera.targetTexture = colorTarget;
-            try
-            {
-                camera.aspect = (float)width / height;
-                intrinsics = CameraIntrinsics.FromCamera(camera, width, height);
-                camera.Render();
-            }
-            finally
-            {
-                camera.targetTexture = previousTarget;
-                camera.ResetAspect();
-            }
-            var cameraPose = new Pose(camera.transform.position, camera.transform.rotation);
-
-            Graphics.Blit(colorTarget, grayTarget, grayscaleMaterial);
+            Render(camera, out var intrinsics, out var cameraPose);
 
             pending = true;
             int w = width, h = height;
@@ -95,6 +79,54 @@ namespace Yann.UnityApriltags
                 worker.TrySubmit(data, w, h, w, bottomUp, intrinsics, cameraPose, timestamp);
             });
             return true;
+        }
+
+        /// <summary>
+        /// Synchronous version of <see cref="TryCapture"/> for editor tools and tests: renders, waits for the
+        /// GPU, runs detection on the calling thread and returns the frame.
+        /// </summary>
+        public TagDetectionFrame CaptureAndDetect(Camera camera, ApriltagDetector detector, double timestamp = 0)
+        {
+            if (pending)
+                AsyncGPUReadback.WaitAllRequests();
+            Render(camera, out var intrinsics, out var cameraPose);
+            var request = AsyncGPUReadback.Request(grayTarget, 0, TextureFormat.R8);
+            request.WaitForCompletion();
+            if (request.hasError)
+                throw new InvalidOperationException("GPU readback of the capture failed");
+
+            var frame = new TagDetectionFrame
+            {
+                cameraPose = cameraPose,
+                intrinsics = intrinsics,
+                width = width,
+                height = height,
+                timestamp = timestamp,
+            };
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            var image = GrayImage.FromNativeArray(request.GetData<byte>(), width, height, width, readbackBottomUp);
+            detector.Detect(image, intrinsics, frame.detections);
+            frame.detectMilliseconds = stopwatch.Elapsed.TotalMilliseconds;
+            return frame;
+        }
+
+        private void Render(Camera camera, out CameraIntrinsics intrinsics, out Pose cameraPose)
+        {
+            var previousTarget = camera.targetTexture;
+            camera.targetTexture = colorTarget;
+            try
+            {
+                camera.aspect = (float)width / height;
+                intrinsics = CameraIntrinsics.FromCamera(camera, width, height);
+                camera.Render();
+            }
+            finally
+            {
+                camera.targetTexture = previousTarget;
+                camera.ResetAspect();
+            }
+            cameraPose = new Pose(camera.transform.position, camera.transform.rotation);
+            Graphics.Blit(colorTarget, grayTarget, grayscaleMaterial);
         }
 
         /// <summary>Blocks until the readback in flight (if any) has been handed to the worker.</summary>
