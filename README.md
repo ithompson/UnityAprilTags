@@ -49,20 +49,39 @@ ctest --test-dir out/build/linux-release --output-on-failure
 out/build/linux-release/tests/UnityAprilTagsPoseTest --bench 20
 ```
 
-CI builds and tests all four platforms and assembles `Unity/Plugins`. Run the
-workflow manually with **commit_binaries** to commit fresh libraries into the
-package on that branch.
+CI builds and tests all four platforms on every pull request and assembles
+`Unity/Plugins` as a workflow artifact.
+
+## Releasing
+
+Binaries are never committed to `main`; only their `.meta` files (Unity import
+settings) are. To publish a version, bump `version` in `Unity/package.json`,
+merge, then push a matching tag:
+
+```sh
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+The Release workflow builds every platform, then publishes a GitHub Release
+with `com.yann.unityapriltags-<version>.tgz` (the whole package, binaries
+included) and a Plugins zip, and pushes a `upm/v0.2.0` tag whose tree is the
+ready-to-use package.
 
 ## Using it in Unity
 
-Add the package from git:
+Add a released version by git URL (the `upm/` tag includes the binaries):
 
 ```
-https://github.com/ithompson/UnityAprilTags.git?path=Unity
+https://github.com/ithompson/UnityAprilTags.git#upm/v0.2.0
 ```
 
-The native libraries ship in `Unity/Plugins` (Windows x64, macOS universal,
-Linux x64, iOS arm64 static library; the iOS C# binding uses `__Internal`).
+or download the release `.tgz` and reference it with
+`"com.yann.unityapriltags": "file:<path>/com.yann.unityapriltags-0.2.0.tgz"`.
+For plugin development, build locally (or take the CI artifact), copy the
+libraries into `Unity/Plugins` and reference the folder with `file:`.
+
+Libraries: Windows x64, macOS universal, Linux x64 and an iOS arm64 static
+library (the iOS C# binding uses `__Internal`).
 
 ```csharp
 using var detector = new ApriltagDetector(Family.Tag36h11) { tagSize = 0.1651 };

@@ -6,14 +6,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      commit_binaries:
-        description: Commit the built libraries into Unity/Plugins on the branch this runs on
-        type: boolean
-        default: false
+  # release.yml reuses these jobs to build the binaries it publishes.
+  workflow_call:
 
 concurrency:
-  group: test-${{ github.head_ref }}
+  group: build-${{ github.workflow }}-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -62,8 +59,6 @@ jobs:
     needs: run
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions:
-      contents: write
     steps:
     - uses: actions/checkout@v4
     - uses: actions/download-artifact@v4
@@ -83,16 +78,3 @@ jobs:
       with:
         name: UnityAprilTags-Plugins
         path: Unity/Plugins
-    - name: Commit binaries
-      if: github.event_name == 'workflow_dispatch' && inputs.commit_binaries
-      run: |
-        set -eu
-        git config user.name "github-actions[bot]"
-        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-        git add -f Unity/Plugins
-        if git diff --cached --quiet; then
-          echo "Binaries unchanged"
-        else
-          git commit -m "Update native plugin binaries from ${GITHUB_SHA::7}"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
-        fi

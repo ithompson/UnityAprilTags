@@ -13,3 +13,9 @@ CMakeUserPresets.json
 
 out
 .vs
+# Native plugin binaries are published as release assets and on upm/* tags,
+# never committed. Their .meta files (Unity import settings) are committed.
+Unity/Plugins/**/*.dll
+Unity/Plugins/**/*.dylib
+Unity/Plugins/**/*.so
+Unity/Plugins/**/*.a

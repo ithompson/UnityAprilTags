@@ -1,0 +1,88 @@
+# Publishes a release when a version tag (v0.2.0, ...) is pushed:
+#  - builds and tests the native libraries on every platform (build.yml)
+#  - attaches the UPM package tarball (with binaries) and a Plugins zip to a
+#    GitHub Release
+#  - pushes a upm/<tag> tag whose tree is the ready-to-use Unity package, so
+#    projects can install it by git URL without binaries ever being committed
+#    to main:  https://github.com/ithompson/UnityAprilTags.git#upm/v0.2.0
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+
+  release:
+    name: Publish release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/download-artifact@v4
+      with:
+        name: UnityAprilTags-Plugins
+        path: Unity/Plugins
+
+    - name: Check versions and meta files
+      run: |
+        set -eu
+        tag="${GITHUB_REF_NAME}"
+        version="$(jq -r .version Unity/package.json)"
+        if [ "v${version}" != "${tag}" ]; then
+          echo "::error::Tag ${tag} does not match Unity/package.json version ${version}"
+          exit 1
+        fi
+        # Unity ignores files without a .meta in an immutable (git) package.
+        missing=0
+        for f in $(find Unity/Plugins -type f ! -name '*.meta'); do
+          if [ ! -f "$f.meta" ]; then echo "::error::$f has no .meta file"; missing=1; fi
+        done
+        exit $missing
+
+    - name: Build release assets
+      run: |
+        set -eu
+        version="$(jq -r .version Unity/package.json)"
+        mkdir -p dist staging/package
+        cp -R Unity/. staging/package/
+        # npm-style tarball (package/ root), installable with "file:<path>.tgz".
+        tar -czf "dist/com.yann.unityapriltags-${version}.tgz" -C staging package
+        (cd Unity && zip -qr "../dist/UnityAprilTags-Plugins-${version}.zip" Plugins)
+        ls -l dist
+
+    - name: Push the upm tag
+      run: |
+        set -eu
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        upm_tag="upm/${GITHUB_REF_NAME}"
+        cd staging/package
+        git init -q
+        git checkout -q -b upm
+        git add -A -f .
+        git commit -q -m "UnityAprilTags ${GITHUB_REF_NAME} package (built from ${GITHUB_SHA::7})"
+        git tag "${upm_tag}"
+        git push -q "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "refs/tags/${upm_tag}"
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Create GitHub release
+      run: |
+        set -eu
+        url="https://github.com/${GITHUB_REPOSITORY}.git#upm/${GITHUB_REF_NAME}"
+        {
+          echo "Native libraries for Windows x64, macOS universal, Linux x64 and iOS arm64, built from ${GITHUB_SHA::7}."
+          echo
+          echo "Install in Unity by git URL: \`${url}\`"
+          echo
+          echo "Or download the .tgz and reference it from Packages/manifest.json with \`file:<path>.tgz\`."
+        } > notes.md
+        gh release create "${GITHUB_REF_NAME}" dist/* --title "UnityAprilTags ${GITHUB_REF_NAME}" --notes-file notes.md
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
