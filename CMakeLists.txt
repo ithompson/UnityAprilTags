@@ -10,13 +10,22 @@ option(ASAN "Use AddressSanitizer for debug builds to detect memory issues" OFF)
 option(BUILD_PYTHON_WRAPPER OFF)
 
 include(FetchContent)
+# Pinned to an apriltag master commit (2026-12-13) rather than v3.4.5: master
+# has fixes this plugin needs that are not released yet (a minimum image size
+# check, a divide by zero on degenerate quads, a unionfind data race, and the
+# removal of a sched_yield per task that made multithreaded detection slow).
+# v3.4.3+ also fixed inconsistent pixel-centre conventions that biased poses.
 FetchContent_Declare(
 	apriltag
 	GIT_REPOSITORY https://github.com/AprilRobotics/apriltag.git
-	GIT_TAG        v3.4.2
+	GIT_TAG        8948f956fe271014948eeb87f7f9bbc25646fd0a
 )
 FetchContent_MakeAvailable(apriltag)
-set_target_properties(apriltag PROPERTIES POSITION_INDEPENDENT_CODE ON)
+# apriltag turns warnings into errors for its own development; a new compiler
+# warning in a vendored library should not break this build.
+set_target_properties(apriltag PROPERTIES
+	POSITION_INDEPENDENT_CODE ON
+	COMPILE_WARNING_AS_ERROR OFF)
 
 if (IOS)
 	set(CMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED "NO")
@@ -31,6 +40,12 @@ endif()
 
 # Add source to this project's executable.
 add_library (UnityAprilTags ${LIBRARY_TARGET_TYPE} "UnityAprilTags.c")
+# Xcode's Release default is -Os (other generators use -O3). Detection is
+# compute bound, so optimise for speed on macOS and iOS too.
+if (CMAKE_GENERATOR STREQUAL "Xcode")
+	set_target_properties(UnityAprilTags apriltag PROPERTIES
+		XCODE_ATTRIBUTE_GCC_OPTIMIZATION_LEVEL[variant=Release] "3")
+endif()
 set_target_properties(UnityAprilTags PROPERTIES
 	PUBLIC_HEADER "UnityAprilTags.h"
 	C_STANDARD 11

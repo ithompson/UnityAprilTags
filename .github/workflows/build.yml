@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      commit_binaries:
+        description: Commit the built libraries into Unity/Plugins on the branch this runs on
+        type: boolean
+        default: false
 
 concurrency:
   group: test-${{ github.head_ref }}
@@ -14,7 +20,7 @@ jobs:
   run:
     name: Build for ${{ matrix.target.name }}
     runs-on: ${{ matrix.target.build_os }}
-    timeout-minutes: 3
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -50,3 +56,43 @@ jobs:
         name: lib-${{ matrix.target.name }}
         path: out/build/${{ matrix.target.cmake_preset }}/${{ matrix.target.artifact_name }}
         if-no-files-found: error
+
+  package:
+    name: Assemble Unity plugin binaries
+    needs: run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/download-artifact@v4
+      with:
+        path: artifacts
+    - name: Place libraries in the Unity package
+      run: |
+        set -eu
+        place() { mkdir -p "Unity/Plugins/$2"; cp "artifacts/lib-$1/$3" "Unity/Plugins/$2/$3"; }
+        place Windows Windows/x86_64 UnityAprilTags.dll
+        place macOS macOS libUnityAprilTags.dylib
+        place Linux Linux/x86_64 libUnityAprilTags.so
+        place iOS iOS libUnityAprilTags.a
+        find Unity/Plugins -type f ! -name '*.meta' -exec ls -l {} \;
+    - name: Upload package plugins
+      uses: actions/upload-artifact@v4
+      with:
+        name: UnityAprilTags-Plugins
+        path: Unity/Plugins
+    - name: Commit binaries
+      if: github.event_name == 'workflow_dispatch' && inputs.commit_binaries
+      run: |
+        set -eu
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        git add -f Unity/Plugins
+        if git diff --cached --quiet; then
+          echo "Binaries unchanged"
+        else
+          git commit -m "Update native plugin binaries from ${GITHUB_SHA::7}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+        fi

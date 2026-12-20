@@ -1,12 +1,13 @@
-﻿// UnityAprilTags.c : Native side of the Unity AprilTags plugin.
+// UnityAprilTags.c : Native side of the Unity AprilTags plugin.
 //
-// Reimplemented from the exported API and disassembly of the original
-// UnityAprilTags.dll after its source was lost. Behavior matches the original
-// except where noted (null checks, and freeing the pose matrices, which the
-// original leaked on every detection).
+// Originally reimplemented from the exported API and disassembly of the
+// UnityAprilTags.dll from February 2025 after its source was lost. API version 2
+// adds bottom-up images (flip_y), the alternate pose solution, optional pose
+// estimation, sorted results and an API version query.
 
 #include "UnityAprilTags.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -27,10 +28,17 @@
 // plugin used 2.
 #define UNITY_APRILTAGS_MAX_HAMMING 2
 
+// apriltag rejects anything smaller (newer versions check this themselves).
+#define UNITY_APRILTAGS_MIN_IMAGE_SIZE 8
+
 struct UnityAprilTags_Context {
   apriltag_detector_t* detector;
   int32_t family_idx;
   apriltag_family_t* family;
+
+  // Scratch copy for flip_y images, reused across calls.
+  uint8_t* flip_buf;
+  size_t flip_buf_size;
 };
 
 typedef struct {
@@ -82,13 +90,113 @@ UNITY_APRILTAGS_API void UnityAprilTags_Destroy(UnityAprilTags_Context* ctx) {
   if (ctx->family && family_idx_valid(ctx->family_idx)) {
     FAMILY_OPS[ctx->family_idx].destroy(ctx->family);
   }
+  free(ctx->flip_buf);
   free(ctx);
 }
 
-static void copy_row(UnityAprilTags_Vec3d* dst, const matd_t* m, unsigned row) {
-  dst->x = MATD_EL(m, row, 0);
-  dst->y = MATD_EL(m, row, 1);
-  dst->z = MATD_EL(m, row, 2);
+UNITY_APRILTAGS_API int32_t UnityAprilTags_GetApiVersion(void) {
+  return UNITY_APRILTAGS_API_VERSION;
+}
+
+static void copy_pose(UnityAprilTags_Mat3x3d* dst_r, UnityAprilTags_Vec3d* dst_t,
+                      const apriltag_pose_t* pose) {
+  UnityAprilTags_Vec3d* rows[3] = {&dst_r->a, &dst_r->b, &dst_r->c};
+  for (unsigned row = 0; row < 3; row++) {
+    rows[row]->x = MATD_EL(pose->R, row, 0);
+    rows[row]->y = MATD_EL(pose->R, row, 1);
+    rows[row]->z = MATD_EL(pose->R, row, 2);
+  }
+  dst_t->x = MATD_EL(pose->t, 0, 0);
+  dst_t->y = MATD_EL(pose->t, 1, 0);
+  dst_t->z = MATD_EL(pose->t, 2, 0);
+}
+
+// Both pose solutions; the better one goes in rotation/translation/error.
+static void estimate_pose(const UnityAprilTags_DetectionParams* params,
+                          apriltag_detection_t* det, UnityAprilTags_Detection* out) {
+  apriltag_detection_info_t info = {
+      .det = det,
+      .tagsize = params->tag_size,
+      .fx = params->camera_fx,
+      .fy = params->camera_fy,
+      .cx = params->camera_cx,
+      .cy = params->camera_cy,
+  };
+  double err1 = HUGE_VAL, err2 = HUGE_VAL;
+  apriltag_pose_t pose1 = {0}, pose2 = {0};
+  estimate_tag_pose_orthogonal_iteration(&info, &err1, &pose1, &err2, &pose2, 50);
+  if (!pose2.R) {
+    // apriltag leaves t unset when there is no second solution.
+    pose2.t = NULL;
+    err2 = HUGE_VAL;
+  }
+
+  const apriltag_pose_t* best = &pose1;
+  const apriltag_pose_t* alt = &pose2;
+  double best_err = err1, alt_err = err2;
+  if (pose2.R && err2 < err1) {
+    best = &pose2;
+    alt = &pose1;
+    best_err = err2;
+    alt_err = err1;
+  }
+
+  out->error = best_err;
+  out->alt_error = alt_err;
+  if (best->R && best->t) {
+    copy_pose(&out->rotation, &out->translation, best);
+  }
+  if (alt->R && alt->t) {
+    copy_pose(&out->alt_rotation, &out->alt_translation, alt);
+  } else {
+    out->alt_error = HUGE_VAL;
+  }
+
+  matd_destroy(pose1.R);
+  matd_destroy(pose1.t);
+  matd_destroy(pose2.R);
+  matd_destroy(pose2.t);
+}
+
+static int compare_by_id(const void* a, const void* b) {
+  const apriltag_detection_t* da = *(apriltag_detection_t* const*)a;
+  const apriltag_detection_t* db = *(apriltag_detection_t* const*)b;
+  if (da->id != db->id) {
+    return da->id < db->id ? -1 : 1;
+  }
+  // Same id twice (e.g. a duplicate tag): stronger decode first.
+  return da->decision_margin > db->decision_margin ? -1 : (da->decision_margin < db->decision_margin);
+}
+
+// Returns an image_u8_t over params' pixels, flipped into ctx's scratch buffer
+// when flip_y is set. Returns 0 if the image is unusable.
+static int prepare_image(UnityAprilTags_Context* ctx, const UnityAprilTags_DetectionParams* params,
+                         image_u8_t* image) {
+  const int32_t w = params->image_width, h = params->image_height, stride = params->image_stride;
+  if (w < UNITY_APRILTAGS_MIN_IMAGE_SIZE || h < UNITY_APRILTAGS_MIN_IMAGE_SIZE || stride < w) {
+    return 0;
+  }
+  if (!params->flip_y) {
+    image_u8_t direct = {.width = w, .height = h, .stride = stride, .buf = params->image_data};
+    memcpy(image, &direct, sizeof(direct));
+    return 1;
+  }
+
+  const size_t size = (size_t)w * (size_t)h;
+  if (ctx->flip_buf_size < size) {
+    uint8_t* buf = realloc(ctx->flip_buf, size);
+    if (!buf) {
+      return 0;
+    }
+    ctx->flip_buf = buf;
+    ctx->flip_buf_size = size;
+  }
+  for (int32_t y = 0; y < h; y++) {
+    memcpy(ctx->flip_buf + (size_t)y * w, params->image_data + (size_t)(h - 1 - y) * stride, w);
+  }
+  image_u8_t flipped = {.width = w, .height = h, .stride = w, .buf = ctx->flip_buf};
+  memcpy(image, &flipped, sizeof(flipped));
+  return 1;
 }
 
 UNITY_APRILTAGS_API int32_t UnityAprilTags_DetectWithPose(
@@ -100,30 +208,30 @@ UNITY_APRILTAGS_API int32_t UnityAprilTags_DetectWithPose(
   }
 
   apriltag_detector_t* td = ctx->detector;
-  td->nthreads = (int)params->nthreads;
-  td->quad_decimate = params->quad_decimate;
+  td->nthreads = params->nthreads > 0 ? (int)params->nthreads : 1;
+  td->quad_decimate = params->quad_decimate >= 1.0f ? params->quad_decimate : 1.0f;
   td->quad_sigma = params->quad_sigma;
   td->refine_edges = params->refine_edges != 0;
   td->decode_sharpening = params->decode_sharpening;
   td->debug = params->debug != 0;
 
-  image_u8_t image = {
-      .width = params->image_width,
-      .height = params->image_height,
-      .stride = params->image_stride,
-      .buf = params->image_data,
-  };
+  image_u8_t image;
+  if (!prepare_image(ctx, params, &image)) {
+    return 0;
+  }
 
   zarray_t* found = apriltag_detector_detect(td, &image);
   if (!found) {
     return 0;
   }
+  zarray_sort(found, compare_by_id);
 
   int count = zarray_size(found);
   if (count > max_detections) {
     count = max_detections;
   }
 
+  const int want_pose = params->tag_size > 0 && params->camera_fx > 0 && params->camera_fy > 0;
   for (int i = 0; i < count; i++) {
     apriltag_detection_t* det;
     zarray_get(found, i, &det);
@@ -142,28 +250,11 @@ UNITY_APRILTAGS_API int32_t UnityAprilTags_DetectWithPose(
       corners[k]->y = det->p[k][1];
     }
 
-    apriltag_detection_info_t info = {
-        .det = det,
-        .tagsize = params->tag_size,
-        .fx = params->camera_fx,
-        .fy = params->camera_fy,
-        .cx = params->camera_cx,
-        .cy = params->camera_cy,
-    };
-    apriltag_pose_t pose = {0};
-    out->error = estimate_tag_pose(&info, &pose);
-
-    if (pose.R) {
-      copy_row(&out->rotation.a, pose.R, 0);
-      copy_row(&out->rotation.b, pose.R, 1);
-      copy_row(&out->rotation.c, pose.R, 2);
-      matd_destroy(pose.R);
-    }
-    if (pose.t) {
-      out->translation.x = MATD_EL(pose.t, 0, 0);
-      out->translation.y = MATD_EL(pose.t, 1, 0);
-      out->translation.z = MATD_EL(pose.t, 2, 0);
-      matd_destroy(pose.t);
+    if (want_pose) {
+      estimate_pose(params, det, out);
+    } else {
+      out->error = HUGE_VAL;
+      out->alt_error = HUGE_VAL;
     }
   }
 
