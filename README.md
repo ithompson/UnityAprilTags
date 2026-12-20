@@ -65,7 +65,7 @@ git tag v0.2.0 && git push origin v0.2.0
 The Release workflow builds every platform, then publishes a GitHub Release
 with `com.yann.unityapriltags-<version>.tgz` (the whole package, binaries
 included) and a Plugins zip, and pushes a `upm/v0.2.0` tag whose tree is the
-ready-to-use package. Tags with a suffix (`v0.2.0-pre.4`) are published as
+ready-to-use package. Tags with a suffix (`v0.2.0-pre.5`) are published as
 pre-releases.
 
 ## Using it in Unity

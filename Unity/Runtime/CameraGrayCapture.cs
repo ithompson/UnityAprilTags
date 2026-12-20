@@ -32,17 +32,29 @@ namespace Yann.UnityApriltags
         /// <summary>True while a readback is in flight.</summary>
         public bool isPending => pending;
 
-        public CameraGrayCapture(int width, int height, int antiAliasing = 4)
+        /// <param name="supersample">
+        /// 1 or 2. At 2 the camera renders at twice the size and each output pixel is the average of 2x2 rendered
+        /// pixels (in linear light, like a lens), on top of MSAA. Without it, edges that line up with the pixel
+        /// grid are hard steps and their position snaps to pixel boundaries, which shows up as a repeatable
+        /// pose error (identical for every tag seen from the same relative viewpoint) that a real camera
+        /// would not have.
+        /// </param>
+        public CameraGrayCapture(int width, int height, int antiAliasing = 4, int supersample = 2)
         {
+            if (supersample != 1 && supersample != 2)
+                throw new ArgumentOutOfRangeException(nameof(supersample), supersample, "must be 1 or 2");
             var shader = Resources.Load<Shader>("UnityAprilTagsGrayscale");
             if (shader == null)
                 throw new InvalidOperationException("UnityAprilTagsGrayscale shader is missing from Resources");
             grayscaleMaterial = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
 
-            colorTarget = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB)
+            colorTarget = new RenderTexture(width * supersample, height * supersample, 24, RenderTextureFormat.ARGB32,
+                RenderTextureReadWrite.sRGB)
             {
                 name = "AprilTag Capture Color",
                 antiAliasing = Mathf.Max(1, antiAliasing),
+                // Bilinear at the output pixel centres = exact 2x2 box average, filtered in linear space.
+                filterMode = FilterMode.Bilinear,
                 hideFlags = HideFlags.HideAndDontSave,
             };
             grayTarget = new RenderTexture(width, height, 0, GraphicsFormat.R8_UNorm)
@@ -117,6 +129,7 @@ namespace Yann.UnityApriltags
             try
             {
                 camera.aspect = (float)width / height;
+                // Same field of view at either render size, so intrinsics are for the output image.
                 intrinsics = CameraIntrinsics.FromCamera(camera, width, height);
                 camera.Render();
             }
