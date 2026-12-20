@@ -34,10 +34,12 @@ jobs:
         set -eu
         tag="${GITHUB_REF_NAME}"
         version="$(jq -r .version Unity/package.json)"
-        if [ "v${version}" != "${tag}" ]; then
-          echo "::error::Tag ${tag} does not match Unity/package.json version ${version}"
-          exit 1
-        fi
+        # v<version> is the release; v<version>-<suffix> (e.g. v0.2.0-pre.1) is a
+        # one-off prerelease that validates the release of that same version.
+        case "${tag}" in
+          "v${version}"|"v${version}-"*) ;;
+          *) echo "::error::Tag ${tag} does not match Unity/package.json version ${version}"; exit 1 ;;
+        esac
         # Unity ignores files without a .meta in an immutable (git) package.
         missing=0
         for f in $(find Unity/Plugins -type f ! -name '*.meta'); do
@@ -48,9 +50,11 @@ jobs:
     - name: Build release assets
       run: |
         set -eu
-        version="$(jq -r .version Unity/package.json)"
+        version="${GITHUB_REF_NAME#v}"
         mkdir -p dist staging/package
         cp -R Unity/. staging/package/
+        # A prerelease tag publishes the package under the prerelease version.
+        jq --arg v "${version}" '.version = $v' Unity/package.json > staging/package/package.json
         # npm-style tarball (package/ root), installable with "file:<path>.tgz".
         tar -czf "dist/com.yann.unityapriltags-${version}.tgz" -C staging package
         (cd Unity && zip -qr "../dist/UnityAprilTags-Plugins-${version}.zip" Plugins)
