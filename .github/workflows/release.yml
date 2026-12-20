@@ -59,11 +59,12 @@ jobs:
     - name: Push the upm tag
       run: |
         set -eu
-        git config user.name "github-actions[bot]"
-        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
         upm_tag="upm/${GITHUB_REF_NAME}"
         cd staging/package
         git init -q
+        # Identity for this new repository (the checkout's config doesn't apply here).
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
         git checkout -q -b upm
         git add -A -f .
         git commit -q -m "UnityAprilTags ${GITHUB_REF_NAME} package (built from ${GITHUB_SHA::7})"
