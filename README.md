@@ -65,7 +65,7 @@ git tag v0.2.0 && git push origin v0.2.0
 The Release workflow builds every platform, then publishes a GitHub Release
 with `com.yann.unityapriltags-<version>.tgz` (the whole package, binaries
 included) and a Plugins zip, and pushes a `upm/v0.2.0` tag whose tree is the
-ready-to-use package. Tags with a suffix (`v0.2.0-pre.3`) are published as
+ready-to-use package. Tags with a suffix (`v0.2.0-pre.4`) are published as
 pre-releases.
 
 ## Using it in Unity
@@ -134,6 +134,13 @@ API v3 adds `linearize`: Unity renders and camera images are gamma encoded
 after blur, which shifts edges toward the dark side and made tags read ~0.45 px
 small in a rendered-field test (75-100 mm too far at 4.5-7 m). Converting to
 linear light first removes the bias; the pose test now renders that way.
+Pose estimation (`tag_pose.c`) seeds apriltag's orthogonal iteration from both
+IPPE solutions as well as apriltag's own, so the alternate solution is found
+for face-on tags too. apriltag alone often settled in the wrong minimum for a
+tag seen nearly face-on and reported no alternate (in the rendered-field test,
+face-on tags read ~8 degrees tilted and 0.8% too close). Now either the
+right pose wins or `ambiguity` says the image can't tell.
+
 API v4 applies the linear copy only to corner refinement (a small patch to
 apriltag in `patches/`), because decoding on it lost 9-20% of detections
 beyond 1 m: linear light has little contrast in the darks.

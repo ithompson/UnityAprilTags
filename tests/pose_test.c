@@ -216,12 +216,18 @@ int main(int argc, char** argv) {
       {14, {{0}}, {-0.9, 0.35, 3.5}, 0.01, 2.5},
       {22, {{0}}, {0.9, 0.45, 4.0}, 0.015, 3.0},
       {31, {{0}}, {0.0, 0.15, 6.0}, 0.02, 5.0},     // ~40 px wide
+      // Face-on tags seen from slightly above: apriltag's own solver used to
+      // land in the wrong minimum here without reporting an alternate.
+      {3, {{0}}, {-0.4, 0.0, 2.5}, 0.01, 1.0},
+      {25, {{0}}, {0.6, -0.5, 7.0}, 0.02, 3.0},
   };
   rot_from_ypr(5, -5, 0, tags[0].R);
   rot_from_ypr(-40, 10, 15, tags[1].R);
   rot_from_ypr(55, 0, -30, tags[2].R);
   rot_from_ypr(-25, 35, 170, tags[3].R);
   rot_from_ypr(20, -10, 5, tags[4].R);
+  rot_from_ypr(0, -8.5, 0, tags[5].R);
+  rot_from_ypr(0, -8.5, 0, tags[6].R);
   const int ntags = sizeof(tags) / sizeof(tags[0]);
 
   uint8_t* img = render_scene(tags, ntags);
@@ -297,7 +303,10 @@ int main(int argc, char** argv) {
            tp->id, dist, max_corner_err, terr * 1000, rerr, d->decision_margin, d->error, d->alt_error);
     EXPECT(max_corner_err < 0.5, "tag %d corner error %.2f px", tp->id, max_corner_err);
     EXPECT(terr < tp->max_t_err_frac * dist, "tag %d translation error %.1f mm", tp->id, terr * 1000);
-    EXPECT(rerr < tp->max_r_err_deg, "tag %d rotation error %.2f deg", tp->id, rerr);
+    // A wrong orientation is acceptable only if it is reported as ambiguous.
+    const double ambiguity = isinf(d->alt_error) ? 0 : d->error / d->alt_error;
+    EXPECT(rerr < tp->max_r_err_deg || ambiguity > 0.5, "tag %d rotation error %.2f deg (ambiguity %.2f)",
+           tp->id, rerr, ambiguity);
     EXPECT(d->error <= d->alt_error, "tag %d best pose has larger error than alt", tp->id);
   }
 

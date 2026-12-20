@@ -47,7 +47,7 @@ if (CMAKE_C_COMPILER_ID MATCHES "Clang")
 endif()
 
 # Add source to this project's executable.
-add_library (UnityAprilTags ${LIBRARY_TARGET_TYPE} "UnityAprilTags.c")
+add_library (UnityAprilTags ${LIBRARY_TARGET_TYPE} "UnityAprilTags.c" "tag_pose.c")
 # Xcode's Release default is -Os (other generators use -O3). Detection is
 # compute bound, so optimise for speed on macOS and iOS too.
 if (CMAKE_GENERATOR STREQUAL "Xcode")

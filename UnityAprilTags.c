@@ -13,6 +13,7 @@
 
 #include <apriltag.h>
 #include <apriltag_pose.h>
+#include "tag_pose.h"
 #include <common/matd.h>
 #include <tag16h5.h>
 #include <tag25h9.h>
@@ -110,17 +111,17 @@ UNITY_APRILTAGS_API int32_t UnityAprilTags_GetApiVersion(void) {
   return UNITY_APRILTAGS_API_VERSION;
 }
 
-static void copy_pose(UnityAprilTags_Mat3x3d* dst_r, UnityAprilTags_Vec3d* dst_t,
-                      const apriltag_pose_t* pose) {
+static void copy_mat(UnityAprilTags_Mat3x3d* dst_r, UnityAprilTags_Vec3d* dst_t, const double R[3][3],
+                     const double t[3]) {
   UnityAprilTags_Vec3d* rows[3] = {&dst_r->a, &dst_r->b, &dst_r->c};
-  for (unsigned row = 0; row < 3; row++) {
-    rows[row]->x = MATD_EL(pose->R, row, 0);
-    rows[row]->y = MATD_EL(pose->R, row, 1);
-    rows[row]->z = MATD_EL(pose->R, row, 2);
+  for (int row = 0; row < 3; row++) {
+    rows[row]->x = R[row][0];
+    rows[row]->y = R[row][1];
+    rows[row]->z = R[row][2];
   }
-  dst_t->x = MATD_EL(pose->t, 0, 0);
-  dst_t->y = MATD_EL(pose->t, 1, 0);
-  dst_t->z = MATD_EL(pose->t, 2, 0);
+  dst_t->x = t[0];
+  dst_t->y = t[1];
+  dst_t->z = t[2];
 }
 
 // Both pose solutions; the better one goes in rotation/translation/error.
@@ -134,40 +135,18 @@ static void estimate_pose(const UnityAprilTags_DetectionParams* params,
       .cx = params->camera_cx,
       .cy = params->camera_cy,
   };
-  double err1 = HUGE_VAL, err2 = HUGE_VAL;
-  apriltag_pose_t pose1 = {0}, pose2 = {0};
-  estimate_tag_pose_orthogonal_iteration(&info, &err1, &pose1, &err2, &pose2, 50);
-  if (!pose2.R) {
-    // apriltag leaves t unset when there is no second solution.
-    pose2.t = NULL;
-    err2 = HUGE_VAL;
-  }
-
-  const apriltag_pose_t* best = &pose1;
-  const apriltag_pose_t* alt = &pose2;
-  double best_err = err1, alt_err = err2;
-  if (pose2.R && err2 < err1) {
-    best = &pose2;
-    alt = &pose1;
-    best_err = err2;
-    alt_err = err1;
-  }
-
-  out->error = best_err;
-  out->alt_error = alt_err;
-  if (best->R && best->t) {
-    copy_pose(&out->rotation, &out->translation, best);
-  }
-  if (alt->R && alt->t) {
-    copy_pose(&out->alt_rotation, &out->alt_translation, alt);
-  } else {
+  tag_pose_result_t pose;
+  if (!tag_pose_estimate(&info, &pose)) {
+    out->error = HUGE_VAL;
     out->alt_error = HUGE_VAL;
+    return;
   }
-
-  matd_destroy(pose1.R);
-  matd_destroy(pose1.t);
-  matd_destroy(pose2.R);
-  matd_destroy(pose2.t);
+  out->error = pose.error;
+  out->alt_error = pose.alt_error;
+  copy_mat(&out->rotation, &out->translation, pose.R, pose.t);
+  if (pose.alt_error < HUGE_VAL) {
+    copy_mat(&out->alt_rotation, &out->alt_translation, pose.alt_R, pose.alt_t);
+  }
 }
 
 static int compare_by_id(const void* a, const void* b) {
