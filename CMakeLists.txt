@@ -15,10 +15,18 @@ include(FetchContent)
 # check, a divide by zero on degenerate quads, a unionfind data race, and the
 # removal of a sched_yield per task that made multithreaded detection slow).
 # v3.4.3+ also fixed inconsistent pixel-centre conventions that biased poses.
+#
+# patches/apriltag-refine-edges-image.patch adds detector->refine_edges_image so
+# corner refinement can run on a linearised copy while quads are found and
+# decoded on the original (see UnityAprilTags.c).
+find_package(Git REQUIRED)
 FetchContent_Declare(
 	apriltag
 	GIT_REPOSITORY https://github.com/AprilRobotics/apriltag.git
 	GIT_TAG        8948f956fe271014948eeb87f7f9bbc25646fd0a
+	PATCH_COMMAND  ${GIT_EXECUTABLE} checkout -- .
+	       COMMAND ${GIT_EXECUTABLE} apply --whitespace=nowarn ${CMAKE_CURRENT_SOURCE_DIR}/patches/apriltag-refine-edges-image.patch
+	UPDATE_DISCONNECTED TRUE
 )
 FetchContent_MakeAvailable(apriltag)
 # apriltag turns warnings into errors for its own development; a new compiler

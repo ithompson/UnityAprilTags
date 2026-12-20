@@ -36,9 +36,11 @@ struct UnityAprilTags_Context {
   int32_t family_idx;
   apriltag_family_t* family;
 
-  // Scratch copy for flip_y / linearize images, reused across calls.
+  // Scratch copies for flip_y and linearize, reused across calls.
   uint8_t* flip_buf;
   size_t flip_buf_size;
+  uint8_t* linear_buf;
+  size_t linear_buf_size;
 
   uint8_t linear_lut[256];
 };
@@ -100,6 +102,7 @@ UNITY_APRILTAGS_API void UnityAprilTags_Destroy(UnityAprilTags_Context* ctx) {
     FAMILY_OPS[ctx->family_idx].destroy(ctx->family);
   }
   free(ctx->flip_buf);
+  free(ctx->linear_buf);
   free(ctx);
 }
 
@@ -177,43 +180,57 @@ static int compare_by_id(const void* a, const void* b) {
   return da->decision_margin > db->decision_margin ? -1 : (da->decision_margin < db->decision_margin);
 }
 
-// Returns an image_u8_t over params' pixels, copied into ctx's scratch buffer
-// (flipped and/or linearised) when flip_y or linearize is set. Returns 0 if the
-// image is unusable.
-static int prepare_image(UnityAprilTags_Context* ctx, const UnityAprilTags_DetectionParams* params,
-                         image_u8_t* image) {
+static int ensure_buffer(uint8_t** buf, size_t* buf_size, size_t size) {
+  if (*buf_size < size) {
+    uint8_t* grown = realloc(*buf, size);
+    if (!grown) {
+      return 0;
+    }
+    *buf = grown;
+    *buf_size = size;
+  }
+  return 1;
+}
+
+// Sets *image to params' pixels (copied and flipped into ctx's scratch buffer
+// when flip_y is set) and, when linearize is set, *linear to a linear-light
+// copy for edge refinement. Returns 0 if the image is unusable.
+static int prepare_images(UnityAprilTags_Context* ctx, const UnityAprilTags_DetectionParams* params,
+                          image_u8_t* image, image_u8_t* linear) {
   const int32_t w = params->image_width, h = params->image_height, stride = params->image_stride;
   if (w < UNITY_APRILTAGS_MIN_IMAGE_SIZE || h < UNITY_APRILTAGS_MIN_IMAGE_SIZE || stride < w) {
     return 0;
   }
-  if (!params->flip_y && !params->linearize) {
-    image_u8_t direct = {.width = w, .height = h, .stride = stride, .buf = params->image_data};
-    memcpy(image, &direct, sizeof(direct));
-    return 1;
-  }
 
-  const size_t size = (size_t)w * (size_t)h;
-  if (ctx->flip_buf_size < size) {
-    uint8_t* buf = realloc(ctx->flip_buf, size);
-    if (!buf) {
+  const uint8_t* rows = params->image_data;
+  int32_t row_stride = stride;
+  if (params->flip_y) {
+    if (!ensure_buffer(&ctx->flip_buf, &ctx->flip_buf_size, (size_t)w * h)) {
       return 0;
     }
-    ctx->flip_buf = buf;
-    ctx->flip_buf_size = size;
+    for (int32_t y = 0; y < h; y++) {
+      memcpy(ctx->flip_buf + (size_t)y * w, params->image_data + (size_t)(h - 1 - y) * stride, w);
+    }
+    rows = ctx->flip_buf;
+    row_stride = w;
   }
-  for (int32_t y = 0; y < h; y++) {
-    const uint8_t* src = params->image_data + (size_t)(params->flip_y ? h - 1 - y : y) * stride;
-    uint8_t* dst = ctx->flip_buf + (size_t)y * w;
-    if (params->linearize) {
+  image_u8_t original = {.width = w, .height = h, .stride = row_stride, .buf = (uint8_t*)rows};
+  memcpy(image, &original, sizeof(original));
+
+  if (params->linearize) {
+    if (!ensure_buffer(&ctx->linear_buf, &ctx->linear_buf_size, (size_t)w * h)) {
+      return 0;
+    }
+    for (int32_t y = 0; y < h; y++) {
+      const uint8_t* src = rows + (size_t)y * row_stride;
+      uint8_t* dst = ctx->linear_buf + (size_t)y * w;
       for (int32_t x = 0; x < w; x++) {
         dst[x] = ctx->linear_lut[src[x]];
       }
-    } else {
-      memcpy(dst, src, w);
     }
+    image_u8_t lin = {.width = w, .height = h, .stride = w, .buf = ctx->linear_buf};
+    memcpy(linear, &lin, sizeof(lin));
   }
-  image_u8_t flipped = {.width = w, .height = h, .stride = w, .buf = ctx->flip_buf};
-  memcpy(image, &flipped, sizeof(flipped));
   return 1;
 }
 
@@ -233,12 +250,14 @@ UNITY_APRILTAGS_API int32_t UnityAprilTags_DetectWithPose(
   td->decode_sharpening = params->decode_sharpening;
   td->debug = params->debug != 0;
 
-  image_u8_t image;
-  if (!prepare_image(ctx, params, &image)) {
+  image_u8_t image, linear;
+  if (!prepare_images(ctx, params, &image, &linear)) {
     return 0;
   }
 
+  td->refine_edges_image = params->linearize ? &linear : NULL;
   zarray_t* found = apriltag_detector_detect(td, &image);
+  td->refine_edges_image = NULL;
   if (!found) {
     return 0;
   }

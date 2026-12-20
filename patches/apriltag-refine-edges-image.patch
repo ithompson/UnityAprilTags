@@ -1,0 +1,30 @@
+diff --git a/apriltag.c b/apriltag.c
+index 6705740..bd216fa 100644
+--- a/apriltag.c
++++ b/apriltag.c
+@@ -946,7 +946,7 @@ static void quad_decode_task(void *_u)
+         // apply this optimization BEFORE the other work.
+         //if (td->quad_decimate > 1 && td->refine_edges) {
+         if (td->refine_edges) {
+-            refine_edges(td, im, quad_original);
++            refine_edges(td, td->refine_edges_image ? td->refine_edges_image : im, quad_original);
+         }
+ 
+         // make sure the homographies are computed...
+diff --git a/apriltag.h b/apriltag.h
+index 39ef282..ae0ac3c 100644
+--- a/apriltag.h
++++ b/apriltag.h
+@@ -188,6 +188,12 @@ struct apriltag_detector
+ 
+     // Used for thread safety.
+     pthread_mutex_t mutex;
++
++    // UnityAprilTags patch: optional image (same size as the one passed to
++    // apriltag_detector_detect) used only by refine_edges. Lets edges be
++    // located in linear light while quads are found and decoded on the
++    // gamma-encoded image, which has more contrast in the darks.
++    image_u8_t *refine_edges_image;
+ };
+ 
+ // Represents the detection of a tag. These are returned to the user

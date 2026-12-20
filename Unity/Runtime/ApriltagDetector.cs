@@ -160,10 +160,10 @@ namespace Yann.UnityApriltags
         public double decodeSharpening = 0.25;
 
         /// <summary>
-        /// Treat the image as gamma encoded (camera frames, Unity renders) and convert it to linear light before
-        /// detecting. Edges blurred in linear light and then gamma encoded look shifted toward the dark side,
-        /// which makes tags look ~0.3-0.5 px small: a distance bias of about 1% per metre. Leave on unless the
-        /// image is already linear.
+        /// Treat the image as gamma encoded (camera frames, Unity renders) and locate tag edges in linear light.
+        /// Edges blurred in linear light and then gamma encoded look shifted toward the dark side, which makes
+        /// tags look ~0.3-0.5 px small: a distance bias of about 1% per metre. Quads are still found and decoded
+        /// on the original image, so detection rate is unaffected. Needs <see cref="refineEdges"/>.
         /// </summary>
         public bool linearizeInput = true;
 

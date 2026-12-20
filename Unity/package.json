@@ -1,7 +1,7 @@
 {
   "name": "com.yann.unityapriltags",
   "displayName": "Unity AprilTags",
-  "version": "0.2.0-pre.2",
+  "version": "0.2.0-pre.3",
   "unity": "6000.0",
   "description": "AprilTag detection and pose estimation for Unity, wrapping AprilRobotics apriltag as a native plugin (Windows, macOS, Linux, iOS).",
   "dependencies": {},

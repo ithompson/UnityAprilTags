@@ -64,11 +64,14 @@ typedef struct UnityAprilTags_DetectionParams {
                               //       texture/readback order). The plugin flips into an
                               //       internal buffer so results are always top-left based.
   uint32_t linearize;         // 0x60  nonzero = image_data is gamma (sRGB-like) encoded, as camera
-                              //       images and Unity renders are; convert it to linear light
-                              //       before detecting. Edges blurred in linear light (optics,
+                              //       images and Unity renders are; locate tag edges in linear
+                              //       light. Edges blurred in linear light (optics,
                               //       anti-aliasing) and then gamma encoded look shifted toward
                               //       the dark side, which makes tags look ~0.3-0.5 px small and
-                              //       biases distance by several % at range. Costs one LUT pass.
+                              //       biases distance by several % at range. Quads are still
+                              //       found and decoded on the original image (more contrast in
+                              //       the darks); only corner refinement uses the linear copy.
+                              //       Needs refine_edges. Costs one LUT pass.
   uint32_t reserved;          // 0x64
 } UnityAprilTags_DetectionParams;
 
@@ -126,7 +129,7 @@ UNITY_APRILTAGS_API void UnityAprilTags_Destroy(UnityAprilTags_Context* ctx);
 
 // Version of this API. Bumped whenever a struct layout or function changes, so
 // the C# side can refuse to run against a stale binary.
-#define UNITY_APRILTAGS_API_VERSION 3
+#define UNITY_APRILTAGS_API_VERSION 4
 UNITY_APRILTAGS_API int32_t UnityAprilTags_GetApiVersion(void);
 
 // Applies params to the detector, detects tags in the image, estimates each
