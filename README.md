@@ -1,22 +1,25 @@
 # UnityAprilTags
 
 AprilTag detection and pose estimation for Unity. A small C library wraps
-[AprilRobotics apriltag v3.4.2](https://github.com/AprilRobotics/apriltag) (all
-nine tag families) behind a three-function API, and a Unity package calls it
-through P/Invoke.
+[AprilRobotics apriltag](https://github.com/AprilRobotics/apriltag) (pinned to
+a December 2026 master commit; all nine tag families) behind a small API, and a
+Unity package calls it through P/Invoke. Targets Windows, macOS, Linux and iOS
+(iPad).
 
 ## Layout
 
 | Path | What it is |
 | --- | --- |
 | `UnityAprilTags.h`, `UnityAprilTags.c` | Native plugin API and implementation |
-| `tests/` | Desktop smoke test: renders a tag, detects it, checks id and pose |
+| `tests/smoke_test.c` | Struct layout checks and a frontal-tag detection |
+| `tests/pose_test.c` | Perspective renders of five tags at 1.5-6 m: corner, pose and convention checks; `--bench N` times decimation and thread settings |
 | `Unity/` | Unity package (`com.yann.unityapriltags`): C# bindings and `ApriltagDetector` |
 | `Unity/Samples~/SceneCameraDetector` | Sample MonoBehaviour that detects tags in a scene camera render |
 
 ## Native API
 
 ```c
+int32_t UnityAprilTags_GetApiVersion(void);   // 2
 UnityAprilTags_Context* UnityAprilTags_Create(int32_t family_idx);
 void UnityAprilTags_Destroy(UnityAprilTags_Context* ctx);
 int32_t UnityAprilTags_DetectWithPose(UnityAprilTags_Context* ctx,
@@ -25,14 +28,17 @@ int32_t UnityAprilTags_DetectWithPose(UnityAprilTags_Context* ctx,
                                       int32_t max_detections);
 ```
 
-`DetectWithPose` takes an 8-bit grayscale image (row 0 at the top), camera
-intrinsics in pixels and the tag size in meters, and fills one
-`UnityAprilTags_Detection` per tag: id, decode quality, center and corners in
-pixels, and the pose from `estimate_tag_pose` (rotation rows, translation in
-meters, apriltag camera frame: x right, y down, z forward).
+`DetectWithPose` takes an 8-bit grayscale image (top-down, or bottom-up with
+`flip_y`), camera intrinsics in pixels and the tag size in meters, and fills one
+`UnityAprilTags_Detection` per tag, sorted by id: id, decode quality, center
+and corners in pixels, and both solutions of the planar pose problem (best and
+alternate, with their errors) in apriltag's camera frame (x right, y down,
+z forward). Pixel (0,0) is the top-left corner of the first pixel. `tag_size`
+<= 0 skips pose estimation.
 
 The struct layouts must stay in sync with `Unity/Runtime/Interop/Types.cs`. The
-smoke test asserts the offsets at compile time.
+smoke test asserts the offsets at compile time, and the C# side refuses to run
+against a library with a different `GetApiVersion`.
 
 ## Building
 
@@ -40,9 +46,12 @@ smoke test asserts the offsets at compile time.
 cmake --preset linux-release        # or windows-x64-release, macos-release, iphoneos-release
 cmake --build --preset linux-release
 ctest --test-dir out/build/linux-release --output-on-failure
+out/build/linux-release/tests/UnityAprilTagsPoseTest --bench 20
 ```
 
-CI builds all four platforms and uploads the libraries as artifacts.
+CI builds and tests all four platforms and assembles `Unity/Plugins`. Run the
+workflow manually with **commit_binaries** to commit fresh libraries into the
+package on that branch.
 
 ## Using it in Unity
 
@@ -52,23 +61,33 @@ Add the package from git:
 https://github.com/ithompson/UnityAprilTags.git?path=Unity
 ```
 
-Prebuilt native libraries are not checked in. Copy the CI artifacts into your
-project (or into the package) and set their import settings:
-
-| File | Platform settings |
-| --- | --- |
-| `Plugins/Windows/UnityAprilTags.dll` | Editor + Standalone Windows x64 |
-| `Plugins/macOS/libUnityAprilTags.dylib` | Editor + Standalone macOS (universal) |
-| `Plugins/Linux/libUnityAprilTags.so` | Editor + Standalone Linux x64 |
-| `Plugins/iOS/libUnityAprilTags.a` | iOS only (linked statically; the C# side uses `__Internal`) |
+The native libraries ship in `Unity/Plugins` (Windows x64, macOS universal,
+Linux x64, iOS arm64 static library; the iOS C# binding uses `__Internal`).
 
 ```csharp
-var detector = new ApriltagDetector(Family.Tag36h11, maxDetections: 64) { tag_size = 0.1651 };
-TagDetection[] tags = detector.Detect(r8Texture, new CameraIntrinsics { fx = fx, fy = fy, cx = cx, cy = cy });
+using var detector = new ApriltagDetector(Family.Tag36h11) { tagSize = 0.1651 };
+var results = new List<TagDetection>();
+detector.Detect(new GrayImage(ptr, width, height, stride, bottomUp: false), intrinsics, results);
 ```
 
-`Detect` expects a readable `TextureFormat.R8` texture and flips it vertically
-in place before detection.
+- `TagDetection.pose` is in Unity camera space (x right, y up, z forward). The
+  tag's axes match a Unity Quad: +X printed right, +Y printed top, +Z into the
+  tag. `ambiguity` near 1 means the orientation is unreliable.
+- `maxHammingDistance` (default 1) and `minDecisionMargin` (default 25) filter
+  weak decodes.
+- `TagDetectionWorker` runs detection on a thread-pool thread and drops frames
+  while busy, so the main thread never waits on the detector.
+- `CameraGrayCapture` renders a Unity camera offscreen, converts it to
+  grayscale on the GPU and reads it back asynchronously into a worker, with the
+  camera's pose and intrinsics (`CameraIntrinsics.FromCamera`) attached. Use it
+  to test against rendered scenes.
+- For AR Foundation, pass the luminance plane of `XRCpuImage` (plane 0) with
+  the intrinsics from `ARCameraManager.TryGetIntrinsics`; no conversion or copy
+  on the main thread beyond the worker's memcpy.
+
+Performance on a 1920x1440 frame (pose test image, 4-core cloud x86 VM): about
+90 ms single-threaded and 35 ms with 4 threads at `quadDecimate` 2; 20 ms with
+decimate 3 at the cost of the smallest tags.
 
 ## History
 
@@ -80,7 +99,7 @@ exports and disassembly. The macOS, iOS and Linux binaries that survived were
 still the earlier placeholder builds (`do_stuff`/`do_apriltags`) and had no
 detection code.
 
-Differences from the original:
+Differences from the original (API v1):
 
 - The C# `_Destroy` binding pointed at `UnityAprilTags_Create`, so disposing a
   detector created a new context instead of freeing it. It now calls
@@ -90,3 +109,11 @@ Differences from the original:
 - Added null and range checks on all arguments.
 - The Linux shared library now links pthreads and libm, so it has no unresolved
   symbols.
+
+API v2 (December 2026): apriltag moved from v3.4.2 to a master commit with the
+v3.4.3 pixel-convention fix (corners were biased by up to half a pixel with
+decimation or edge refinement), multithreading and robustness fixes. Added
+bottom-up input, the alternate pose, results sorted by id, and the version
+check. The C# side no longer flips the caller's texture in place (and needs no
+Burst), converts the rotation exactly rather than by negating Euler angles,
+does not allocate per call, and is safe to use from a worker thread.
