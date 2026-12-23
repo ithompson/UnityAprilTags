@@ -17,7 +17,7 @@ jobs:
   run:
     name: Build for ${{ matrix.target.name }}
     runs-on: ${{ matrix.target.build_os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -26,14 +26,13 @@ jobs:
             build_os: windows-latest
             cmake_preset: windows-x64-release
             artifact_name: Release/UnityAprilTags.dll
-          - name: iOS
-            build_os: macos-latest
-            cmake_preset: iphoneos-release
-            artifact_name: Release-iphoneos/libUnityAprilTags.a
           - name: macOS
             build_os: macos-latest
             cmake_preset: macos-release
             artifact_name: Release/libUnityAprilTags.dylib
+            # iOS builds on the same runner: macOS runners are scarce, and a
+            # second macOS job has sat unassigned until it timed out.
+            ios: true
           - name: Linux
             build_os: ubuntu-latest
             cmake_preset: linux-release
@@ -45,13 +44,24 @@ jobs:
         cmake --preset ${{ matrix.target.cmake_preset }}
         cmake --build --preset ${{ matrix.target.cmake_preset }}
     - name: Run smoke test
-      if: matrix.target.name != 'iOS'
       run: ctest --test-dir out/build/${{ matrix.target.cmake_preset }} -C Release --output-on-failure
     - name: Upload artifacts
       uses: actions/upload-artifact@v4
       with:
         name: lib-${{ matrix.target.name }}
         path: out/build/${{ matrix.target.cmake_preset }}/${{ matrix.target.artifact_name }}
+        if-no-files-found: error
+    - name: Build for iOS
+      if: matrix.target.ios
+      run: |
+        cmake --preset iphoneos-release
+        cmake --build --preset iphoneos-release
+    - name: Upload iOS artifacts
+      if: matrix.target.ios
+      uses: actions/upload-artifact@v4
+      with:
+        name: lib-iOS
+        path: out/build/iphoneos-release/Release-iphoneos/libUnityAprilTags.a
         if-no-files-found: error
 
   package:
