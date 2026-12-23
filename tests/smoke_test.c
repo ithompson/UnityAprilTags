@@ -22,14 +22,19 @@ CHECK_OFFSET(UnityAprilTags_DetectionParams, image_data, 0x28);
 CHECK_OFFSET(UnityAprilTags_DetectionParams, tag_size, 0x30);
 CHECK_OFFSET(UnityAprilTags_DetectionParams, camera_cy, 0x50);
 CHECK_OFFSET(UnityAprilTags_DetectionParams, debug, 0x58);
-_Static_assert(sizeof(UnityAprilTags_DetectionParams) == 0x60, "DetectionParams size");
+CHECK_OFFSET(UnityAprilTags_DetectionParams, flip_y, 0x5C);
+CHECK_OFFSET(UnityAprilTags_DetectionParams, linearize, 0x60);
+_Static_assert(sizeof(UnityAprilTags_DetectionParams) == 0x68, "DetectionParams size");
 CHECK_OFFSET(UnityAprilTags_Detection, decision_margin, 0x08);
 CHECK_OFFSET(UnityAprilTags_Detection, image_pos, 0x10);
 CHECK_OFFSET(UnityAprilTags_Detection, corner_3, 0x50);
 CHECK_OFFSET(UnityAprilTags_Detection, rotation, 0x60);
 CHECK_OFFSET(UnityAprilTags_Detection, translation, 0xA8);
 CHECK_OFFSET(UnityAprilTags_Detection, error, 0xC0);
-_Static_assert(sizeof(UnityAprilTags_Detection) == 0xC8, "Detection size");
+CHECK_OFFSET(UnityAprilTags_Detection, alt_rotation, 0xC8);
+CHECK_OFFSET(UnityAprilTags_Detection, alt_translation, 0x110);
+CHECK_OFFSET(UnityAprilTags_Detection, alt_error, 0x128);
+_Static_assert(sizeof(UnityAprilTags_Detection) == 0x130, "Detection size");
 
 enum { W = 640, H = 480, SCALE = 20, TAG_ID = 7 };
 
@@ -70,6 +75,7 @@ int main(void) {
 
   UnityAprilTags_Context* ctx = UnityAprilTags_Create(UNITY_APRILTAGS_TAG36H11);
   EXPECT(ctx != NULL, "create returned NULL");
+  EXPECT(UnityAprilTags_GetApiVersion() == UNITY_APRILTAGS_API_VERSION, "api version");
   EXPECT(UnityAprilTags_Create(-1) == NULL, "create accepted family -1");
   EXPECT(UnityAprilTags_Create(UNITY_APRILTAGS_FAMILY_COUNT) == NULL, "create accepted out-of-range family");
   if (!ctx) return 1;

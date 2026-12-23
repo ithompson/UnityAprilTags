@@ -1,61 +1,68 @@
-﻿using System;
+using System;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
-using Unity.Collections;
-using Unity.Collections.LowLevel.Unsafe;
 
 namespace Yann.UnityApriltags.Interop
 {
+    /// <summary>
+    /// Owns one native detector. Not thread safe: callers serialise access (ApriltagDetector locks).
+    /// </summary>
     internal sealed class TagContext : SafeHandleZeroOrMinusOneIsInvalid
     {
-        private NativeArray<Detection> detection_buffer;
+        // Managed (not NativeArray) so the finalizer thread can release the handle safely.
+        private readonly Detection[] detectionBuffer;
 
-        private static int FamilyIdxOf(Family family)
+        public TagContext(Family family, int maxDetections) : base(true)
         {
-            switch (family)
+            if (maxDetections <= 0)
+                throw new ArgumentOutOfRangeException(nameof(maxDetections), maxDetections, "must be positive");
+
+            int nativeVersion;
+            try
             {
-                case Family.Tag16h5: return 0;
-                case Family.Tag25h9: return 1;
-                case Family.Tag36h10: return 2;
-                case Family.Tag36h11: return 3;
-                case Family.TagCircle21h7: return 4;
-                case Family.TagCircle49h12: return 5;
-                case Family.TagCustom48h12: return 6;
-                case Family.TagStandard41h12: return 7;
-                case Family.TagStandard52h13: return 8;
-                default: throw new ArgumentOutOfRangeException(nameof(family), family, null);
+                nativeVersion = _GetApiVersion();
             }
-        }
+            catch (EntryPointNotFoundException)
+            {
+                nativeVersion = 1;
+            }
+            if (nativeVersion != Native.ApiVersion)
+                throw new InvalidOperationException(
+                    $"UnityAprilTags native library has API version {nativeVersion}, the C# bindings need {Native.ApiVersion}. Rebuild or update the plugin binaries.");
 
-        public TagContext(Family family, int max_detections) : base(true)
-        {
-            IntPtr result = _Create(FamilyIdxOf(family));
+            IntPtr result = _Create((int)family);
             if (result == IntPtr.Zero)
-            {
-                throw new Exception($"Failed to create AprilTag context for family {family}");
-            }
-            handle = result;
-            detection_buffer = new NativeArray<Detection>(max_detections, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+                throw new InvalidOperationException($"Failed to create AprilTag context for family {family}");
+            SetHandle(result);
+            detectionBuffer = new Detection[maxDetections];
         }
+
+        public int Capacity => detectionBuffer.Length;
+
+        public Detection this[int index] => detectionBuffer[index];
 
         protected override bool ReleaseHandle()
         {
-            _Destroy(this.handle);
-            detection_buffer.Dispose();
+            _Destroy(handle);
             return true;
         }
 
-        public unsafe NativeSlice<Detection> DetectWithPose(ref DetectionParams _params)
+        /// <summary>Runs detection; results are readable through the indexer until the next call.</summary>
+        public unsafe int DetectWithPose(ref DetectionParams parameters)
         {
-            int num_detections = _DetectWithPose(this.handle, ref _params, NativeArrayUnsafeUtility.GetUnsafePtr(this.detection_buffer), this.detection_buffer.Length);
-            return this.detection_buffer.Slice(0, num_detections);
+            fixed (Detection* buffer = detectionBuffer)
+            {
+                return _DetectWithPose(handle, ref parameters, buffer, detectionBuffer.Length);
+            }
         }
 
+        [DllImport(Config.LibraryName, EntryPoint = "UnityAprilTags_GetApiVersion")]
+        private static extern int _GetApiVersion();
         [DllImport(Config.LibraryName, EntryPoint = "UnityAprilTags_Create")]
         private static extern IntPtr _Create(int family_idx);
         [DllImport(Config.LibraryName, EntryPoint = "UnityAprilTags_Destroy")]
         private static extern void _Destroy(IntPtr ctx);
         [DllImport(Config.LibraryName, EntryPoint = "UnityAprilTags_DetectWithPose")]
-        private static unsafe extern int _DetectWithPose(IntPtr ctx, ref DetectionParams _params, void* detections, int max_detections);
+        private static extern unsafe int _DetectWithPose(IntPtr ctx, ref DetectionParams parameters, Detection* detections, int max_detections);
     }
 }

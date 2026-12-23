@@ -1,9 +1,7 @@
 {
     "name": "Yann.UnityAprilTags",
     "rootNamespace": "Yann.UnityApriltags",
-    "references": [
-        "Unity.Burst"
-    ],
+    "references": [],
     "includePlatforms": [],
     "excludePlatforms": [],
     "allowUnsafeCode": true,

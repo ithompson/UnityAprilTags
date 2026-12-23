@@ -3,6 +3,13 @@ using System.Runtime.InteropServices;
 
 namespace Yann.UnityApriltags.Interop
 {
+    // Layouts must match UnityAprilTags.h; tests/smoke_test.c asserts the native
+    // offsets. Bump ApiVersion together with UNITY_APRILTAGS_API_VERSION.
+    internal static class Native
+    {
+        public const int ApiVersion = 4;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     internal struct DetectionParams
     {
@@ -25,6 +32,9 @@ namespace Yann.UnityApriltags.Interop
         public double camera_cy;
 
         public uint debug;
+        public uint flip_y;
+        public uint linearize;
+        public uint reserved;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -65,5 +75,9 @@ namespace Yann.UnityApriltags.Interop
         public Mat3x3d rotation;
         public Vec3d translation;
         public double error;
+
+        public Mat3x3d alt_rotation;
+        public Vec3d alt_translation;
+        public double alt_error;
     }
 }
