@@ -1,30 +1,84 @@
 # Publishes a release when a version tag (v0.2.0, ...) is pushed:
-#  - builds and tests the native libraries on every platform (build.yml)
+#  - reuses the native libraries from the passing main-branch Build run of the
+#    tagged commit when there is one (the binaries CI already tested), and
+#    otherwise builds and tests them on every platform (build.yml)
 #  - attaches the UPM package tarball (with binaries) and a Plugins zip to a
 #    GitHub Release
 #  - pushes a upm/<tag> tag whose tree is the ready-to-use Unity package, so
 #    projects can install it by git URL without binaries ever being committed
 #    to main:  https://github.com/ithompson/UnityAprilTags.git#upm/v0.2.0
+# Run it by hand (workflow_dispatch) with an existing tag to publish a release
+# whose tag-triggered run failed.
 name: Release
 
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to publish (e.g. v0.2.0)
+        required: true
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
+  find-build:
+    name: Find a Build run of the tagged commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      sha: ${{ steps.find.outputs.sha }}
+      run_id: ${{ steps.find.outputs.run_id }}
+    steps:
+    - id: find
+      run: |
+        set -eu
+        sha="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${TAG}" --jq .sha)"
+        # A successful push-triggered Build on main for this commit.
+        run_id="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/build.yml/runs?head_sha=${sha}&branch=main&event=push&status=success&per_page=1" \
+          --jq '.workflow_runs[0].id // empty')"
+        echo "Tag ${TAG} is ${sha}; Build run: ${run_id:-none, building here}"
+        echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+        echo "run_id=${run_id}" >> "$GITHUB_OUTPUT"
+      env:
+        GH_TOKEN: ${{ github.token }}
+
   build:
+    needs: find-build
+    if: needs.find-build.outputs.run_id == ''
     uses: ./.github/workflows/build.yml
 
   release:
     name: Publish release
-    needs: build
+    needs: [find-build, build]
+    if: ${{ !cancelled() && needs.find-build.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      actions: read
       contents: write
+    env:
+      SHA: ${{ needs.find-build.outputs.sha }}
     steps:
     - uses: actions/checkout@v4
-    - uses: actions/download-artifact@v4
+      with:
+        ref: ${{ needs.find-build.outputs.sha }}
+    - name: Download libraries from the main Build run
+      if: needs.find-build.outputs.run_id != ''
+      uses: actions/download-artifact@v4
+      with:
+        name: UnityAprilTags-Plugins
+        path: Unity/Plugins
+        run-id: ${{ needs.find-build.outputs.run_id }}
+        github-token: ${{ github.token }}
+    - name: Download libraries built in this run
+      if: needs.find-build.outputs.run_id == ''
+      uses: actions/download-artifact@v4
       with:
         name: UnityAprilTags-Plugins
         path: Unity/Plugins
@@ -32,7 +86,7 @@ jobs:
     - name: Check versions and meta files
       run: |
         set -eu
-        tag="${GITHUB_REF_NAME}"
+        tag="${TAG}"
         version="$(jq -r .version Unity/package.json)"
         # v<version> is the release; v<version>-<suffix> (e.g. v0.2.0-pre.1) is a
         # one-off prerelease that validates the release of that same version.
@@ -50,7 +104,7 @@ jobs:
     - name: Build release assets
       run: |
         set -eu
-        version="${GITHUB_REF_NAME#v}"
+        version="${TAG#v}"
         mkdir -p dist staging/package
         cp -R Unity/. staging/package/
         # A prerelease tag publishes the package under the prerelease version.
@@ -63,7 +117,7 @@ jobs:
     - name: Push the upm tag
       run: |
         set -eu
-        upm_tag="upm/${GITHUB_REF_NAME}"
+        upm_tag="upm/${TAG}"
         cd staging/package
         git init -q
         # Identity for this new repository (the checkout's config doesn't apply here).
@@ -71,7 +125,7 @@ jobs:
         git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
         git checkout -q -b upm
         git add -A -f .
-        git commit -q -m "UnityAprilTags ${GITHUB_REF_NAME} package (built from ${GITHUB_SHA::7})"
+        git commit -q -m "UnityAprilTags ${TAG} package (built from ${SHA::7})"
         git tag "${upm_tag}"
         git push -q "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "refs/tags/${upm_tag}"
       env:
@@ -80,16 +134,16 @@ jobs:
     - name: Create GitHub release
       run: |
         set -eu
-        url="https://github.com/${GITHUB_REPOSITORY}.git#upm/${GITHUB_REF_NAME}"
+        url="https://github.com/${GITHUB_REPOSITORY}.git#upm/${TAG}"
         {
-          echo "Native libraries for Windows x64, macOS universal, Linux x64 and iOS arm64, built from ${GITHUB_SHA::7}."
+          echo "Native libraries for Windows x64, macOS universal, Linux x64 and iOS arm64, built from ${SHA::7}."
           echo
           echo "Install in Unity by git URL: \`${url}\`"
           echo
           echo "Or download the .tgz and reference it from Packages/manifest.json with \`file:<path>.tgz\`."
         } > notes.md
         prerelease=""
-        case "${GITHUB_REF_NAME}" in *-*) prerelease="--prerelease" ;; esac
-        gh release create "${GITHUB_REF_NAME}" dist/* --title "UnityAprilTags ${GITHUB_REF_NAME}" --notes-file notes.md ${prerelease}
+        case "${TAG}" in *-*) prerelease="--prerelease" ;; esac
+        gh release create "${TAG}" dist/* --title "UnityAprilTags ${TAG}" --notes-file notes.md ${prerelease}
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
