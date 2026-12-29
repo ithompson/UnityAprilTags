@@ -56,7 +56,7 @@ jobs:
         # A prerelease tag publishes the package under the prerelease version.
         jq --arg v "${version}" '.version = $v' Unity/package.json > staging/package/package.json
         # npm-style tarball (package/ root), installable with "file:<path>.tgz".
-        tar -czf "dist/com.yann.unityapriltags-${version}.tgz" -C staging package
+        tar -czf "dist/io.yann.unityapriltags-${version}.tgz" -C staging package
         (cd Unity && zip -qr "../dist/UnityAprilTags-Plugins-${version}.zip" Plugins)
         ls -l dist
 
