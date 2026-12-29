@@ -13,7 +13,7 @@ Unity package calls it through P/Invoke. Targets Windows, macOS, Linux and iOS
 | `UnityAprilTags.h`, `UnityAprilTags.c` | Native plugin API and implementation |
 | `tests/smoke_test.c` | Struct layout checks and a frontal-tag detection |
 | `tests/pose_test.c` | Perspective renders of five tags at 1.5-6 m: corner, pose and convention checks; `--bench N` times decimation and thread settings |
-| `Unity/` | Unity package (`com.yann.unityapriltags`): C# bindings and `ApriltagDetector` |
+| `Unity/` | Unity package (`io.yann.unityapriltags`): C# bindings and `ApriltagDetector` |
 | `Unity/Samples~/SceneCameraDetector` | Sample MonoBehaviour that detects tags in a scene camera render |
 
 ## Native API
@@ -63,7 +63,7 @@ git tag v0.2.0 && git push origin v0.2.0
 ```
 
 The Release workflow builds every platform, then publishes a GitHub Release
-with `com.yann.unityapriltags-<version>.tgz` (the whole package, binaries
+with `io.yann.unityapriltags-<version>.tgz` (the whole package, binaries
 included) and a Plugins zip, and pushes a `upm/v0.2.0` tag whose tree is the
 ready-to-use package. Tags with a suffix (`v0.2.0`) are published as
 pre-releases.
@@ -77,7 +77,7 @@ https://github.com/ithompson/UnityAprilTags.git#upm/v0.2.0
 ```
 
 or download the release `.tgz` and reference it with
-`"com.yann.unityapriltags": "file:<path>/com.yann.unityapriltags-0.2.0.tgz"`.
+`"io.yann.unityapriltags": "file:<path>/io.yann.unityapriltags-0.2.0.tgz"`.
 For plugin development, build locally (or take the CI artifact), copy the
 libraries into `Unity/Plugins` and reference the folder with `file:`.
 
